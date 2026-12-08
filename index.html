@@ -28,7 +28,7 @@ td:last-child,th:last-child{text-align:right}
 <main id="app"></main><div id="inv"></div><nav id="nav"></nav>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
-const SUPABASE_URL='https://jhhvxirnuymzfduixiqz.supabase.co',SUPABASE_KEY='sb_publishable_2GWapBr6MDmD257f1t8ycg_iEjAPQZj',BUSINESS='My Shop';
+const SUPABASE_URL='https://jhhvxirnuymzfduixiqz.supabase.co',SUPABASE_KEY='sb_publishable_2GWapBr6MDmD257f1t8ycg_iEjAPQZj',BUSINESS='My Papad Shop';
 const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const $=s=>document.querySelector(s),app=$('#app');
 const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -36,7 +36,7 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const today=()=>new Date().toISOString().slice(0,10);
 const opts=(a,sel)=>a.map(x=>`<option value="${x.id}"${x.id==sel?' selected':''}>${esc(x.name)}</option>`).join('');
 const tabs={sale:'Sell',buy:'Buy',pay:'Payments',rep:'Reports',set:'Masters'};
-let tab='sale',parties=[],products=[],lines=[],draft={p:'',d:today(),bn:''};
+let tab='sale',parties=[],products=[],pays=[],lines=[],draft={p:'',d:today(),bn:''};
 
 async function show(t){
   tab=t||tab;lines=[];draft={p:'',d:today(),bn:''};
@@ -48,11 +48,12 @@ const views={
   sale:()=>trade('sale'),buy:()=>trade('buy'),
   async pay(){
     const {data}=await db.from('payments').select('*,parties(name)').order('pay_date',{ascending:false}).limit(30);
+    pays=data||[];
     app.innerHTML=`<h2>Record payment</h2><div class="c"><select id="p">${opts(parties)}</select>
     <div class="r"><select id="dir"><option value="received">Received</option><option value="paid">Paid</option></select><select id="mode"><option>cash</option><option>bank</option></select></div>
     <div class="r"><input id="a" type="number" step="any" placeholder="Amount"><input id="d" type="date" value="${today()}"></div>
     <input id="n" placeholder="Note"><button onclick="addPay()">Save payment</button></div>
-    <h2>Recent payments</h2><div class="c"><table>${(data||[]).map(x=>`<tr><td>${x.pay_date}<br><span class="m">${esc(x.parties?.name)}, ${x.mode}</span></td><td>${x.direction}</td><td>${money(x.amount)}</td></tr>`).join('')||'<tr><td class="m">No payments yet</td></tr>'}</table></div>`;
+    <h2>Recent payments (tap to edit)</h2><div class="c"><table>${(data||[]).map(x=>`<tr onclick="editPay('${x.id}')"><td>${x.pay_date}<br><span class="m">${esc(x.parties?.name)}, ${x.mode}</span></td><td>${x.direction}</td><td>${money(x.amount)}</td></tr>`).join('')||'<tr><td class="m">No payments yet</td></tr>'}</table></div>`;
   },
   async rep(){
     const [b,s]=await Promise.all([db.from('balances').select().neq('outstanding',0).order('outstanding',{ascending:false}),db.from('stock').select().order('name')]);
@@ -67,7 +68,8 @@ const views={
     <h2>Add product</h2><div class="c"><input id="pn" placeholder="Name"><div class="r"><input id="u" placeholder="Unit (pcs)"><input id="sk" placeholder="SKU"></div>
     <div class="r"><input id="pp" type="number" step="any" placeholder="Buy price"><input id="sp" type="number" step="any" placeholder="Sell price"></div>
     <button onclick="add('products',{name:$('#pn').value,unit:$('#u').value||'pcs',sku:$('#sk').value||null,purchase_price:+$('#pp').value,sale_price:+$('#sp').value})">Add product</button></div>
-    <div class="c m">${parties.length} parties, ${products.length} products</div><button class="g" onclick="db.auth.signOut()">Sign out</button>`;
+    <h2>Products</h2><div class="c">${products.map(x=>`<div class="r"><span>${esc(x.name)}<br><span class="m">${esc(x.unit)}, buy ${x.purchase_price}, sell ${x.sale_price}</span></span><button class="g" style="flex:0 0 72px" onclick="editProd('${x.id}')">Edit</button></div>`).join('')||'<span class="m">No products yet</span>'}</div>
+    <h2>Customers and suppliers</h2><div class="c">${parties.map(x=>`<div class="r"><span>${esc(x.name)}<br><span class="m">${x.kind}, ${esc(x.phone||'no phone')}</span></span><button class="g" style="flex:0 0 72px" onclick="editParty('${x.id}')">Edit</button></div>`).join('')||'<span class="m">None yet</span>'}</div><button class="g" onclick="db.auth.signOut()">Sign out</button>`;
   }
 };
 const bal=(d,k)=>`<div class="c"><table>${(d||[]).filter(x=>x.kind==k).map(x=>`<tr><td>${esc(x.name)}</td><td>${money(x.outstanding)}</td></tr>`).join('')||'<tr><td class="m">Nothing outstanding</td></tr>'}</table></div>`;
@@ -118,6 +120,38 @@ async function payRep(){
 async function add(t,o){
   if(!o.name.trim())return alert('Name is required');
   const r=await db.from(t).insert(o);r.error?alert(r.error.message):show('set');
+}
+function editProd(id){
+  const x=products.find(p=>p.id==id);
+  app.innerHTML=`<h2>Edit product</h2><div class="c"><input id="pn" value="${esc(x.name)}"><div class="r"><input id="u" value="${esc(x.unit)}"><input id="sk" value="${esc(x.sku)}" placeholder="SKU"></div>
+  <div class="r"><input id="pp" type="number" step="any" value="${x.purchase_price}"><input id="sp" type="number" step="any" value="${x.sale_price}"></div>
+  <button onclick="upd('products','${id}',{name:$('#pn').value,unit:$('#u').value||'pcs',sku:$('#sk').value||null,purchase_price:+$('#pp').value,sale_price:+$('#sp').value})">Save changes</button>
+  <button class="g" onclick="del('products','${id}')">Delete product</button><button class="g" onclick="show('set')">Cancel</button></div>`;
+}
+function editParty(id){
+  const x=parties.find(p=>p.id==id);
+  app.innerHTML=`<h2>Edit ${x.kind}</h2><div class="c"><input id="n" value="${esc(x.name)}"><input id="ph" value="${esc(x.phone)}" placeholder="Phone">
+  <button onclick="upd('parties','${id}',{name:$('#n').value,phone:$('#ph').value})">Save changes</button>
+  <button class="g" onclick="del('parties','${id}')">Delete ${x.kind}</button><button class="g" onclick="show('set')">Cancel</button></div>`;
+}
+function editPay(id){
+  const x=pays.find(p=>p.id==id),sel=(a,b)=>a==b?' selected':'';
+  app.innerHTML=`<h2>Edit payment</h2><div class="c"><select id="p">${opts(parties,x.party_id)}</select>
+  <div class="r"><select id="dir"><option value="received"${sel(x.direction,'received')}>Received</option><option value="paid"${sel(x.direction,'paid')}>Paid</option></select><select id="mode"><option${sel(x.mode,'cash')}>cash</option><option${sel(x.mode,'bank')}>bank</option></select></div>
+  <div class="r"><input id="a" type="number" step="any" value="${x.amount}"><input id="d" type="date" value="${x.pay_date}"></div><input id="n" value="${esc(x.note)}" placeholder="Note">
+  <button onclick="upd('payments','${id}',{party_id:$('#p').value,direction:$('#dir').value,mode:$('#mode').value,amount:+$('#a').value,pay_date:$('#d').value,note:$('#n').value})">Save changes</button>
+  <button class="g" onclick="del('payments','${id}')">Delete payment</button><button class="g" onclick="show('pay')">Cancel</button></div>`;
+}
+async function upd(t,id,o){
+  if('name' in o&&!o.name.trim())return alert('Name is required');
+  const r=await db.from(t).update(o).eq('id',id);
+  r.error?alert(r.error.message):show(t=='payments'?'pay':'set');
+}
+async function del(t,id){
+  if(!confirm('Delete this record? This cannot be undone.'))return;
+  const r=await db.from(t).delete().eq('id',id);
+  if(r.error)return alert(r.error.message.includes('foreign key')?'Cannot delete: it is used in a bill or payment.':r.error.message);
+  show(t=='payments'?'pay':'set');
 }
 function login(){
   $('#nav').innerHTML='';
