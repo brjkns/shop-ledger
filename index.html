@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f5c8c">
+<title>Shop Ledger</title>
+<style>
+:root{--bg:#eef1f4;--fg:#15202b;--card:#fff;--ac:#0f5c8c;--mu:#62707d;--bd:#d3dae1}
+@media(prefers-color-scheme:dark){:root{--bg:#10161c;--fg:#e8edf1;--card:#1a232c;--ac:#5aa9e0;--mu:#93a1ad;--bd:#2c3945}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);padding-bottom:68px}
+main{max-width:640px;margin:auto;padding:4px 12px}
+h2{font-size:16px;margin:18px 0 8px}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:10px}
+input,select,button{font:inherit;width:100%;padding:10px;margin:3px 0;border:1px solid var(--bd);border-radius:6px;background:var(--card);color:var(--fg)}
+button{background:var(--ac);color:var(--card);border:0;font-weight:600}
+button.g{background:none;color:var(--ac);border:1px solid var(--ac)}
+.r{display:flex;gap:6px}.r>*{flex:1}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--bd)}
+nav button{background:none;color:var(--mu);border:0;border-radius:0;margin:0;padding:16px 2px;font-size:13px}
+nav button.on{color:var(--ac);box-shadow:inset 0 3px var(--ac)}
+table{width:100%;border-collapse:collapse}
+td,th{padding:6px 2px;text-align:left;border-bottom:1px solid var(--bd)}
+td:last-child,th:last-child{text-align:right}
+.m{color:var(--mu);font-size:13px}
+#inv{display:none}
+@media print{body>*{display:none!important}#inv{display:block!important;color:#000;background:#fff}}
+</style></head><body>
+<main id="app"></main><div id="inv"></div><nav id="nav"></nav>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL='https://jhhvxirnuymzfduixiqz.supabase.co',SUPABASE_KEY='sb_publishable_2GWapBr6MDmD257f1t8ycg_iEjAPQZj',BUSINESS='My Shop';
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=s=>document.querySelector(s),app=$('#app');
+const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const today=()=>new Date().toISOString().slice(0,10);
+const opts=(a,sel)=>a.map(x=>`<option value="${x.id}"${x.id==sel?' selected':''}>${esc(x.name)}</option>`).join('');
+const tabs={sale:'Sell',buy:'Buy',pay:'Payments',rep:'Reports',set:'Masters'};
+let tab='sale',parties=[],products=[],lines=[],draft={p:'',d:today(),bn:''};
+
+async function show(t){
+  tab=t||tab;lines=[];draft={p:'',d:today(),bn:''};
+  $('#nav').innerHTML=Object.entries(tabs).map(([k,v])=>`<button class="${k==tab?'on':''}" onclick="show('${k}')">${v}</button>`).join('');
+  [parties,products]=(await Promise.all([db.from('parties').select().order('name'),db.from('products').select().order('name')])).map(r=>r.data||[]);
+  await views[tab]();
+}
+const views={
+  sale:()=>trade('sale'),buy:()=>trade('buy'),
+  async pay(){
+    const {data}=await db.from('payments').select('*,parties(name)').order('pay_date',{ascending:false}).limit(30);
+    app.innerHTML=`<h2>Record payment</h2><div class="c"><select id="p">${opts(parties)}</select>
+    <div class="r"><select id="dir"><option value="received">Received</option><option value="paid">Paid</option></select><select id="mode"><option>cash</option><option>bank</option></select></div>
+    <div class="r"><input id="a" type="number" step="any" placeholder="Amount"><input id="d" type="date" value="${today()}"></div>
+    <input id="n" placeholder="Note"><button onclick="addPay()">Save payment</button></div>
+    <h2>Recent payments</h2><div class="c"><table>${(data||[]).map(x=>`<tr><td>${x.pay_date}<br><span class="m">${esc(x.parties?.name)}, ${x.mode}</span></td><td>${x.direction}</td><td>${money(x.amount)}</td></tr>`).join('')||'<tr><td class="m">No payments yet</td></tr>'}</table></div>`;
+  },
+  async rep(){
+    const [b,s]=await Promise.all([db.from('balances').select().neq('outstanding',0).order('outstanding',{ascending:false}),db.from('stock').select().order('name')]);
+    app.innerHTML=`<h2>Payments by period</h2><div class="c"><div class="r"><input id="f" type="date" value="${today().slice(0,8)}01"><input id="t" type="date" value="${today()}"></div><button onclick="payRep()">Show totals</button><div id="pr2"></div></div>
+    <h2>Receivable: customers owe you</h2>${bal(b.data,'customer')}
+    <h2>Payable: you owe suppliers</h2>${bal(b.data,'supplier')}
+    <h2>Stock on hand</h2><div class="c"><table>${(s.data||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${x.qty} ${esc(x.unit)}</td></tr>`).join('')||'<tr><td class="m">No products yet</td></tr>'}</table></div>`;
+  },
+  set(){
+    app.innerHTML=`<h2>Add customer or supplier</h2><div class="c"><select id="k"><option value="customer">Customer</option><option value="supplier">Supplier</option></select><input id="n" placeholder="Name"><input id="ph" placeholder="Phone">
+    <button onclick="add('parties',{kind:$('#k').value,name:$('#n').value,phone:$('#ph').value})">Add party</button></div>
+    <h2>Add product</h2><div class="c"><input id="pn" placeholder="Name"><div class="r"><input id="u" placeholder="Unit (pcs)"><input id="sk" placeholder="SKU"></div>
+    <div class="r"><input id="pp" type="number" step="any" placeholder="Buy price"><input id="sp" type="number" step="any" placeholder="Sell price"></div>
+    <button onclick="add('products',{name:$('#pn').value,unit:$('#u').value||'pcs',sku:$('#sk').value||null,purchase_price:+$('#pp').value,sale_price:+$('#sp').value})">Add product</button></div>
+    <div class="c m">${parties.length} parties, ${products.length} products</div><button class="g" onclick="db.auth.signOut()">Sign out</button>`;
+  }
+};
+const bal=(d,k)=>`<div class="c"><table>${(d||[]).filter(x=>x.kind==k).map(x=>`<tr><td>${esc(x.name)}</td><td>${money(x.outstanding)}</td></tr>`).join('')||'<tr><td class="m">Nothing outstanding</td></tr>'}</table></div>`;
+
+function trade(k){
+  const sale=k=='sale',ps=parties.filter(p=>p.kind==(sale?'customer':'supplier')),tot=lines.reduce((a,l)=>a+l.qty*l.price,0);
+  app.innerHTML=`<h2>${sale?'New sale':'New purchase'}</h2><div class="c">
+  <select id="p"><option value="">Choose ${sale?'customer':'supplier'}</option>${opts(ps,draft.p)}</select>
+  <div class="r"><input id="d" type="date" value="${draft.d}">${sale?'':`<input id="bn" placeholder="Bill no" value="${esc(draft.bn)}">`}</div></div>
+  <div class="c">${lines.map(l=>`<div class="r"><span>${esc(l.name)}<br><span class="m">${l.qty} × ${l.price}</span></span><b style="text-align:right">${money(l.qty*l.price)}</b></div>`).join('')}
+  <select id="pr" onchange="fill()"><option value="">Add product</option>${opts(products)}</select>
+  <div class="r"><input id="q" type="number" step="any" placeholder="Qty"><input id="pc" type="number" step="any" placeholder="Price"></div>
+  <button class="g" onclick="addLine('${k}')">Add line</button></div>
+  <div class="c"><b>Total ${money(tot)}</b><button onclick="save('${k}')">${sale?'Save sale and create invoice':'Save purchase'}</button></div>`;
+}
+const fill=()=>{const p=products.find(x=>x.id==$('#pr').value);if(p)$('#pc').value=tab=='sale'?p.sale_price:p.purchase_price};
+const snap=()=>{draft={p:$('#p').value,d:$('#d').value,bn:$('#bn')?.value||''}};
+function addLine(k){
+  const p=products.find(x=>x.id==$('#pr').value),q=+$('#q').value,pc=+$('#pc').value;
+  if(!p||!(q>0))return alert('Choose a product and enter a quantity');
+  snap();lines.push({product_id:p.id,name:p.name,qty:q,price:pc});trade(k);
+}
+async function save(k){
+  snap();if(!draft.p||!lines.length)return alert('Choose a party and add at least one line');
+  const items=lines.map(({product_id,qty,price})=>({product_id,qty,price}));
+  const r=k=='sale'?await db.rpc('create_sale',{p_party:draft.p,p_date:draft.d,p_items:items})
+    :await db.rpc('create_purchase',{p_party:draft.p,p_bill_no:draft.bn,p_date:draft.d,p_items:items});
+  if(r.error)return alert(r.error.message);
+  const l=lines;lines=[];
+  if(k=='sale')invoice(r.data,l);else{draft={p:'',d:today(),bn:''};alert('Purchase saved');trade(k)}
+}
+function invoice(s,l){
+  const p=parties.find(x=>x.id==s.party_id);
+  $('#inv').innerHTML=`<h2>${esc(BUSINESS)}</h2><p>Invoice ${s.invoice_no}<br>Date ${s.sale_date}<br>To: ${esc(p?.name)} ${esc(p?.phone||'')}</p>
+  <table>${l.map(x=>`<tr><td>${esc(x.name)}</td><td>${x.qty} × ${x.price}</td><td>${money(x.qty*x.price)}</td></tr>`).join('')}<tr><th colspan="2">Total</th><th>${money(s.total)}</th></tr></table>`;
+  app.innerHTML=`<div class="c"><b>${s.invoice_no} saved</b><br>${money(s.total)}<button onclick="print()">Print or save as PDF</button><button class="g" onclick="draft={p:'',d:today(),bn:''};trade('sale')">New sale</button></div>`;
+}
+async function addPay(){
+  const a=+$('#a').value;if(!(a>0))return alert('Enter an amount');
+  const r=await db.from('payments').insert({party_id:$('#p').value,direction:$('#dir').value,mode:$('#mode').value,amount:a,pay_date:$('#d').value,note:$('#n').value});
+  r.error?alert(r.error.message):show('pay');
+}
+async function payRep(){
+  const {data}=await db.from('payments').select('direction,mode,amount').gte('pay_date',$('#f').value).lte('pay_date',$('#t').value);
+  const sum={};(data||[]).forEach(x=>{const k=x.direction+', '+x.mode;sum[k]=(sum[k]||0)+Number(x.amount)});
+  $('#pr2').innerHTML='<table>'+(Object.entries(sum).map(([k,v])=>`<tr><td>${k}</td><td>${money(v)}</td></tr>`).join('')||'<tr><td class="m">No payments in this period</td></tr>')+'</table>';
+}
+async function add(t,o){
+  if(!o.name.trim())return alert('Name is required');
+  const r=await db.from(t).insert(o);r.error?alert(r.error.message):show('set');
+}
+function login(){
+  $('#nav').innerHTML='';
+  app.innerHTML=`<h2>${esc(BUSINESS)}</h2><div class="c"><input id="e" type="email" placeholder="Email"><input id="w" type="password" placeholder="Password"><button onclick="signIn()">Sign in</button></div>`;
+}
+async function signIn(){const r=await db.auth.signInWithPassword({email:$('#e').value,password:$('#w').value});if(r.error)alert(r.error.message)}
+let on=false;
+db.auth.onAuthStateChange((_,s)=>setTimeout(()=>{if(s&&!on){on=true;show('sale')}else if(!s){on=false;login()}},0));
+</script></body></html>
