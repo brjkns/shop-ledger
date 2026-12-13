@@ -58,10 +58,11 @@ const views={
   },
   async rep(){
     const [b,s]=await Promise.all([db.from('balances').select().neq('outstanding',0).order('outstanding',{ascending:false}),db.from('stock').select().order('name')]);
-    app.innerHTML=`<h2>Payments by period</h2><div class="c"><div class="r"><input id="f" type="date" value="${today().slice(0,8)}01"><input id="t" type="date" value="${today()}"></div><button onclick="payRep()">Show totals</button><div id="pr2"></div></div>
+    app.innerHTML=`<h2>Stock on hand</h2><div class="c"><table>${(s.data||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${x.qty} ${esc(x.unit)}</td></tr>`).join('')||'<tr><td class="m">No products yet</td></tr>'}</table></div>
+    <h2>Payments by period</h2><div class="c"><div class="r"><input id="f" type="date" value="${today().slice(0,8)}01"><input id="t" type="date" value="${today()}"></div><button onclick="payRep()">Show totals</button><div id="pr2"></div></div>
     <h2>Receivable: customers owe you</h2>${bal(b.data,'customer')}
     <h2>Payable: you owe suppliers</h2>${bal(b.data,'supplier')}
-    <h2>Stock on hand</h2><div class="c"><table>${(s.data||[]).map(x=>`<tr><td>${esc(x.name)}</td><td>${x.qty} ${esc(x.unit)}</td></tr>`).join('')||'<tr><td class="m">No products yet</td></tr>'}</table></div>`;
+    <h2>Profit and loss</h2><div class="c"><div class="r"><input id="plf" type="date" value="${today().slice(0,8)}01"><input id="plt" type="date" value="${today()}"></div><button onclick="plRep()">Show profit and loss</button><div id="plr"></div></div>`;
   },
   set(){
     app.innerHTML=`<h2>Add product</h2><div class="c"><input id="pn" placeholder="Name"><div class="r"><input id="u" placeholder="Unit (pcs)"><input id="sk" placeholder="SKU"></div>
@@ -198,6 +199,14 @@ function ps(id,v){
   const x=PK[id].find(o=>o.id==v);
   $('#'+id).value=v;$('#'+id+'_q').value=x.name;$('#'+id+'_l').innerHTML='';
   if(id=='pr'){fill();$('#q').focus()}
+}
+async function plRep(){
+  const {data,error}=await db.rpc('profit_report',{p_from:$('#plf').value,p_to:$('#plt').value});
+  if(error)return alert(error.message);
+  const d=data||[],r=d.reduce((a,x)=>a+Number(x.revenue),0),c=d.reduce((a,x)=>a+Number(x.cost),0);
+  $('#plr').innerHTML=`<table><tr><td>Sales</td><td>${money(r)}</td></tr><tr><td>Cost of goods sold</td><td>${money(c)}</td></tr><tr><th>Gross profit</th><th>${money(r-c)}</th></tr></table>
+  <p class="m">${r?((r-c)/r*100).toFixed(1)+'% margin. ':''}Expenses such as rent and salaries are not included.</p>
+  <table>${d.map(x=>`<tr><td>${esc(x.product)}<br><span class="m">${x.qty} sold, sales ${money(x.revenue)}</span></td><td>${money(x.profit)}</td></tr>`).join('')||'<tr><td class="m">No sales in this period</td></tr>'}</table>`;
 }
 function login(){
   $('#nav').innerHTML='';
